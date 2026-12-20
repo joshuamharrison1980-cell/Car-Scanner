@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0d10">
+<title>Car Scanner</title>
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #14181d; --line: #262c34; --ink: #f2f4f6; --dim: #8b95a1;
+    --accent: #ffd84d;
+    --t1: #ff7a59; --t2: #ffd84d; --t3: #4de1c1; --t4: #c79bff;
+    --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); overflow: hidden; overscroll-behavior: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  #stage { position: fixed; inset: 0; background: #000; }
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #hud { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: manipulation; }
+
+  .bar { position: fixed; left: 0; right: 0; display: flex; align-items: center; gap: 8px; z-index: 5;
+    padding: 10px calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left)); pointer-events: none; }
+  .bar > * { pointer-events: auto; }
+  #top { top: env(safe-area-inset-top); }
+  #bottom { bottom: env(safe-area-inset-bottom); justify-content: center; }
+  .chip { font: 600 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 8px 10px;
+    background: rgba(11,13,16,.72); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; backdrop-filter: blur(6px); white-space: nowrap; }
+  .chip b { color: var(--accent); font-weight: 700; }
+  .chip.warn { border-color: var(--t1); color: var(--t1); }
+  .spacer { flex: 1; }
+  .btn { font: 700 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 11px 13px; min-height: 40px;
+    background: rgba(11,13,16,.72); border: 1px solid rgba(255,255,255,.2); border-radius: 6px; backdrop-filter: blur(6px); }
+  .btn:active { background: rgba(255,255,255,.14); }
+  .btn.solid { background: var(--accent); color: #111; border-color: var(--accent); }
+  #hint { max-width: 520px; text-align: center; white-space: normal; line-height: 1.35; text-transform: none; letter-spacing: 0; font: 500 13px/1.35 var(--sans); }
+
+  /* start screen */
+  #start { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column;
+    padding: 28px calc(24px + env(safe-area-inset-right)) 28px calc(24px + env(safe-area-inset-left)); gap: 18px; overflow: auto; }
+  #start .inner { max-width: 440px; width: 100%; margin: auto; display: flex; flex-direction: column; gap: 16px; }
+  .tag { font: 700 11px/1 var(--mono); letter-spacing: .16em; color: var(--accent); text-transform: uppercase; }
+  h1 { font: 800 clamp(26px, 7vmin, 38px)/1.04 var(--sans); letter-spacing: -.02em; margin: 0; }
+  p { margin: 0; color: var(--dim); font-size: 15px; line-height: 1.45; }
+  .big { font: 800 15px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 18px; border-radius: 8px; width: 100%; }
+  .big.primary { background: var(--accent); color: #111; }
+  .big.ghost { border: 1px solid var(--line); color: var(--ink); }
+  .steps { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: grid; gap: 10px; }
+  .steps div { display: flex; gap: 10px; font-size: 14px; color: var(--ink); line-height: 1.35; }
+  .steps i { font: 700 12px/1.6 var(--mono); color: var(--accent); font-style: normal; }
+  .ok { color: var(--t3); } .bad { color: var(--t1); }
+  #err { color: var(--t1); font-size: 14px; white-space: pre-wrap; }
+
+  /* sheets */
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; max-height: 86%; background: var(--panel); border-top: 1px solid var(--line);
+    border-radius: 14px 14px 0 0; transform: translateY(105%); transition: transform .22s ease; display: flex; flex-direction: column;
+    padding-bottom: env(safe-area-inset-bottom); }
+  .sheet.open { transform: none; }
+  .sheet header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .sheet header h2 { font: 800 13px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; margin: 0; flex: 1; }
+  .sheet .body { overflow: auto; padding: 14px 16px 20px; display: grid; gap: 14px; }
+  #scrim { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #scrim.open { opacity: 1; pointer-events: auto; }
+  label.f { display: grid; gap: 6px; font: 700 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+  input[type=text], input[type=password], select { font: 500 15px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 12px; width: 100%; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; font-size: 15px; }
+  .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+  a { color: var(--accent); }
+  .small { font-size: 13px; color: var(--dim); line-height: 1.4; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .stat span { display: block; font: 700 10px/1 var(--mono); letter-spacing: .1em; color: var(--dim); text-transform: uppercase; }
+  .stat b { display: block; font: 800 18px/1.2 var(--mono); margin-top: 6px; }
+  .car { display: grid; grid-template-columns: 84px 1fr auto; gap: 12px; align-items: center; padding: 8px; border: 1px solid var(--line);
+    border-radius: 8px; border-left: 4px solid var(--c, var(--line)); text-align: left; width: 100%; }
+  .car img { width: 84px; height: 56px; object-fit: cover; border-radius: 4px; background: #000; }
+  .car .n { font: 700 15px/1.2 var(--sans); }
+  .car .m { font: 500 12px/1.3 var(--mono); color: var(--dim); margin-top: 3px; }
+  .car .v { font: 800 14px/1 var(--mono); color: var(--c, var(--ink)); text-align: right; white-space: nowrap; }
+  .empty { text-align: center; padding: 30px 10px; color: var(--dim); }
+  #detail img { width: 100%; max-height: 220px; object-fit: contain; background: #000; border-radius: 8px; }
+  #detail .price { font: 800 30px/1 var(--mono); }
+  #detail dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0; font-size: 14px; }
+  #detail dt { font: 700 11px/1.5 var(--mono); letter-spacing: .1em; color: var(--dim); text-transform: uppercase; }
+  #detail dd { margin: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="hud"></canvas>
+</div>
+
+<div id="top" class="bar" hidden>
+  <div class="chip" id="status">Starting</div>
+  <div class="spacer"></div>
+  <button class="btn" id="btnGarage">Garage <span id="gCount">0</span></button>
+  <button class="btn" id="btnSettings" aria-label="Settings">Set</button>
+</div>
+<div id="bottom" class="bar" hidden>
+  <div class="chip" id="hint" hidden></div>
+</div>
+
+<section id="start">
+  <div class="inner">
+    <div class="tag">Live car scanner</div>
+    <h1>Point it at traffic. Get make, model, year and used value.</h1>
+    <p>Cars are found and tracked on this phone. Each new car is named once, and the label stays pinned to it while it moves.</p>
+    <div class="steps">
+      <div><i>01</i><span id="keyState">Checking for your free key</span></div>
+      <div><i>02</i><span>Passenger seat only. Hold the lens close to the glass to cut glare.</span></div>
+      <div><i>03</i><span>Prices are rough used estimates with average miles, not an appraisal.</span></div>
+    </div>
+    <button class="big primary" id="btnStart">Start camera</button>
+    <button class="big ghost" id="btnFile">Scan a video clip instead</button>
+    <button class="big ghost" id="btnSetup">Add free key / settings</button>
+    <input type="file" id="file" accept="video/*" hidden>
+    <div id="err"></div>
+  </div>
+</section>
+
+<div id="scrim"></div>
+
+<section class="sheet" id="settings" aria-label="Settings">
+  <header><h2>Settings</h2><button class="btn" data-close>Close</button></header>
+  <div class="body">
+    <label class="f">Free Gemini API key
+      <input type="password" id="key" autocomplete="off" placeholder="Paste key here">
+    </label>
+    <div class="small">Free, no card: open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, tap Create API key, paste it here. It is saved on this phone only. Car crops are sent to Google to be named; on the free tier Google may use them to improve its models.</div>
+    <div class="row"><span id="keyTest" class="small">No key yet</span><button class="btn solid" id="btnTest">Test key</button></div>
+    <label class="f">Model
+      <select id="model"><option value="">Auto (best free pick)</option></select>
+    </label>
+    <label class="f">Naming calls per minute: <span id="rpmVal">10</span>
+      <input type="range" id="rpm" min="2" max="30" step="1" value="10">
+    </label>
+    <div class="small">Each call names up to 4 cars at once, so 10 calls covers about 40 cars a minute. Lower it if you hit the free limit.</div>
+    <div class="row"><span>Say each car out loud</span><input type="checkbox" id="voice"></div>
+    <div class="row"><span>Show nickname / fact on labels</span><input type="checkbox" id="facts" checked></div>
+    <div class="row"><span>Show boxes around cars</span><input type="checkbox" id="boxes"></div>
+    <div class="row"><span>Try GPU for more fps (reload after)</span><input type="checkbox" id="gpu"></div>
+    <button class="big ghost" id="btnClear">Clear garage</button>
+  </div>
+</section>
+
+<section class="sheet" id="garage" aria-label="Garage">
+  <header><h2>Garage</h2><button class="btn" data-close>Close</button></header>
+  <div class="body">
+    <div class="stats">
+      <div class="stat"><span>Spotted</span><b id="sCount">0</b></div>
+      <div class="stat"><span>Priciest</span><b id="sTop">-</b></div>
+      <div class="stat"><span>Brands</span><b id="sBrands">0</b></div>
+    </div>
+    <div id="list"></div>
+  </div>
+</section>
+
+<section class="sheet" id="detail" aria-label="Car detail">
+  <header><h2 id="dTitle">Car</h2><button class="btn" data-close>Close</button></header>
+  <div class="body" id="dBody"></div>
+</section>
+
+<script type="module">
+// ---------------------------------------------------------------- config
+const MP_VER = "1.5.0";
+const MP_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER;
+const MODEL_URLS = [
+  "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
+  "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
+  "https://raw.githubusercontent.com/tensorflow/tflite-support/master/tensorflow_lite_support/cc/test/testdata/task/vision/coco_efficientdet_lite0_v1_1.0_quant_2021_09_06.tflite",
+];
+const GEM = "https://generativelanguage.googleapis.com/v1beta";
+const VEHICLES = ["car", "truck", "bus", "motorcycle"];
+const BATCH = 4;            // cars named per call
+const CROP_SIDE = 384;      // long side of the crop sent for naming
+const LOST_MS = 800;        // keep a label alive this long with no detection
+const REID_MS = 2500;       // a reappearing car gets its old label back within this window
+
+// ---------------------------------------------------------------- storage
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const cfg = Object.assign({ key: "", model: "", rpm: 10, voice: false, facts: true, boxes: false, gpu: false }, store.get("cs_cfg", {}));
+let garage = store.get("cs_garage", []);
+const values = store.get("cs_values", {});   // make|model|years -> [low, high], so one model always shows one price
+const saveCfg = () => store.set("cs_cfg", cfg);
+
+// ---------------------------------------------------------------- dom
+const $ = (id) => document.getElementById(id);
+const video = $("video"), hud = $("hud"), ctx = hud.getContext("2d");
+const crop = document.createElement("canvas"), cctx = crop.getContext("2d", { willReadFrequently: true });
+const tiny = document.createElement("canvas"); tiny.width = tiny.height = 48;
+const tctx = tiny.getContext("2d", { willReadFrequently: true });
+
+// ---------------------------------------------------------------- helpers
+const TIERS = [[10000, "#ff7a59"], [25000, "#ffd84d"], [60000, "#4de1c1"], [Infinity, "#c79bff"]];
+const tierColor = (mid) => TIERS.find((t) => mid < t[0])[1];
+const money = (n) => n >= 100000 ? "$" + Math.round(n / 1000) + "k" : n >= 10000 ? "$" + (Math.round(n / 500) / 2).toString() + "k" : "$" + (Math.round(n / 100) / 10).toString() + "k";
+const range = (c) => money(c.low) + "\u2013" + money(c.high);
+const midYear = (c) => Math.round((c.ymin + c.ymax) / 2);
+const years = (c) => c.ymin === c.ymax ? String(c.ymin) : c.ymin + "\u2013" + c.ymax;
+const title = (c) => "\u2248" + midYear(c) + " " + c.make + " " + c.model + (c.conf < 0.6 ? "?" : "");
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+const iou = (a, b) => {
+  const x1 = Math.max(a.x - a.w / 2, b.x - b.w / 2), y1 = Math.max(a.y - a.h / 2, b.y - b.h / 2);
+  const x2 = Math.min(a.x + a.w / 2, b.x + b.w / 2), y2 = Math.min(a.y + a.h / 2, b.y + b.h / 2);
+  const i = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  return i / (a.w * a.h + b.w * b.h - i || 1);
+};
+
+// ---------------------------------------------------------------- tracker
+// Keeps one id per car across frames: predict each track forward, match to new boxes by overlap, coast briefly when a car is hidden.
+let tracks = [], lost = [], nextId = 1;
+function predict(t, now) { const dt = (now - t.seen) / 1000; return { x: t.x + t.vx * dt, y: t.y + t.vy * dt, w: t.w, h: t.h }; }
+
+function updateTracks(dets, now) {
+  const preds = tracks.map((t) => predict(t, now));
+  const pairs = [];
+  preds.forEach((p, ti) => dets.forEach((d, di) => {
+    let s = iou(p, d);
+    if (s < 0.15) {   // fast movers: fall back to centre distance
+      const dist = Math.hypot(p.x - d.x, p.y - d.y), ref = Math.max(p.w, d.w);
+      if (dist < ref * 0.6 && Math.abs(Math.log(p.w / d.w)) < 0.6) s = 0.15 * (1 - dist / (ref * 0.6)) + 0.01; else return;
+    }
+    pairs.push([s, ti, di]);
+  }));
+  pairs.sort((a, b) => b[0] - a[0]);
+  const usedT = new Set(), usedD = new Set();
+  for (const [, ti, di] of pairs) {
+    if (usedT.has(ti) || usedD.has(di)) continue;
+    usedT.add(ti); usedD.add(di);
+    const t = tracks[ti], d = dets[di], dt = Math.max(0.016, (now - t.seen) / 1000);
+    const vx = (d.x - t.x) / dt, vy = (d.y - t.y) / dt, a = t.hits < 3 ? 0.7 : 0.35;
+    t.vx += (vx - t.vx) * a; t.vy += (vy - t.vy) * a;
+    t.x += (d.x - t.x) * 0.65; t.y += (d.y - t.y) * 0.65; t.w += (d.w - t.w) * 0.5; t.h += (d.h - t.h) * 0.5;
+    t.raw = d; t.seen = now; t.hits++; t.cls = d.cls; t.score = d.score;
+  }
+  dets.forEach((d, di) => {
+    if (usedD.has(di)) return;
+    if (tracks.some((t) => iou(t, d) > 0.55)) return;   // duplicate box on a car we already hold
+    const t = { id: nextId++, x: d.x, y: d.y, w: d.w, h: d.h, vx: 0, vy: 0, raw: d, seen: now, born: now, hits: 1, cls: d.cls, score: d.score,
+      state: "new", samples: 0, best: null, tries: 0, car: null, lx: null, ly: null, alpha: 0 };
+    const old = lost.find((l) => iou(predict(l, now), d) > 0.3);   // same car back from behind a truck
+    if (old) { t.car = old.car; t.state = old.state === "done" ? "done" : "new"; t.id = old.id; lost = lost.filter((l) => l !== old); }
+    tracks.push(t);
+  });
+  tracks = tracks.filter((t) => {
+    if (now - t.seen <= LOST_MS) return true;
+    if (t.car) lost.push(t);
+    return false;
+  });
+  lost = lost.filter((l) => now - l.seen < REID_MS);
+}
+
+// ---------------------------------------------------------------- crop sampling
+// A car is only sent for naming once it is big enough, and we keep the sharpest of a few frames to beat motion blur.
+function sharpness(sx, sy, sw, sh) {
+  tctx.drawImage(video, sx, sy, sw, sh, 0, 0, 48, 48);
+  const d = tctx.getImageData(0, 0, 48, 48).data, g = new Float32Array(2304);
+  for (let i = 0; i < 2304; i++) g[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+  let sum = 0, sq = 0, n = 0;
+  for (let y = 1; y < 47; y++) for (let x = 1; x < 47; x++) {
+    const i = y * 48 + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 48] - g[i + 48];
+    sum += l; sq += l * l; n++;
+  }
+  return sq / n - (sum / n) ** 2;
+}
+function sample(t, vw, vh) {
+  const b = t.raw, pad = 0.1;
+  const sx = Math.max(0, b.x - b.w * (0.5 + pad)), sy = Math.max(0, b.y - b.h * (0.5 + pad));
+  const sw = Math.min(vw - sx, b.w * (1 + 2 * pad)), sh = Math.min(vh - sy, b.h * (1 + 2 * pad));
+  if (sw < 8 || sh < 8) return;
+  const score = sharpness(sx, sy, sw, sh) * Math.sqrt(sw * sh);
+  t.samples++;
+  if (t.best && t.best.score >= score) return;
+  const k = Math.min(1, CROP_SIDE / Math.max(sw, sh));
+  crop.width = Math.round(sw * k); crop.height = Math.round(sh * k);
+  cctx.drawImage(video, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
+  t.best = { score, url: crop.toDataURL("image/jpeg", 0.82), w: b.w };
+}
+function sampleTracks(now, vw, vh) {
+  const minW = Math.max(70, vw * 0.07);
+  let budget = 2;
+  for (const t of tracks) {
+    if (budget <= 0) break;
+    if (t.seen !== now || t.hits < 4) continue;
+    const relabel = t.state === "done" && t.car && t.car.conf < 0.75 && !t.redo && t.w > t.car.seenW * 1.6;   // much closer now: one more look
+    if (relabel) { t.state = "new"; t.samples = 0; t.best = null; t.redo = true; }
+    if (t.state !== "new" || t.w < minW) continue;
+    sample(t, vw, vh); budget--;
+    if (t.samples >= 3 || now - t.born > 1500) t.state = "ready";
+  }
+}
+
+// ---------------------------------------------------------------- naming (Gemini free tier)
+let inflight = 0, lastSend = 0, backoffUntil = 0, modelName = "", modelList = [];
+const hasKey = () => cfg.key.trim().length > 10;
+
+async function gem(path, body) {
+  const r = await fetch(GEM + path, { method: body ? "POST" : "GET", headers: { "x-goog-api-key": cfg.key.trim(), "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) { const e = new Error("HTTP " + r.status); e.status = r.status; try { e.detail = (await r.json()).error?.message; } catch {} throw e; }
+  return r.json();
+}
+async function loadModels() {
+  const j = await gem("/models?pageSize=200");
+  const ver = (n) => parseFloat((n.match(/gemini-(\d+(\.\d+)?)/) || [0, 0])[1]);
+  modelList = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map((m) => m.name.replace("models/", ""))
+    .filter((n) => /^gemini-/.test(n) && /flash/.test(n) && !/(tts|image|live|audio|embedding|preview|exp|thinking|latest)/.test(n))
+    .sort((a, b) => (/lite/.test(b) - /lite/.test(a)) || ver(b) - ver(a));
+  const sel = $("model");
+  sel.length = 1;
+  for (const n of modelList) sel.add(new Option(n, n));
+  sel.value = modelList.includes(cfg.model) ? cfg.model : "";
+  modelName = sel.value || modelList[0] || "";
+  if (!modelName) throw new Error("No usable Gemini model on this key");
+  return modelName;
+}
+
+const SCHEMA = { type: "ARRAY", items: { type: "OBJECT", properties: {
+  index: { type: "INTEGER" }, make: { type: "STRING" }, model: { type: "STRING" }, year_min: { type: "INTEGER" }, year_max: { type: "INTEGER" },
+  body: { type: "STRING" }, confidence: { type: "NUMBER" }, value_low: { type: "INTEGER" }, value_high: { type: "INTEGER" },
+  nickname: { type: "STRING" }, fuel: { type: "STRING" } },
+  required: ["index", "make", "model", "year_min", "year_max", "confidence", "value_low", "value_high"] } };
+
+const prompt = (n) => `Today is ${new Date().toISOString().slice(0, 10)}. You are an expert car spotter. You get ${n} cropped photo(s), each of ONE vehicle filmed from a moving car, so they may be blurred, partly hidden, or show only the side or rear.
+For each image, in order, return one object:
+- index: position of the image, starting at 0
+- make, model: US-market names. If you cannot tell, set make to "" and confidence to 0. Do not guess a model from colour alone.
+- year_min, year_max: model years of the generation / facelift shown
+- body: e.g. sedan, SUV, pickup, coupe, van
+- confidence: 0 to 1 that make AND model are right
+- value_low, value_high: realistic US used-market price range in USD today for that generation with average mileage for its age and average condition. Keep the range honest: wider when the generation spans many years.
+- nickname: a well-known nickname for it, or one short fact that helps a learner recognise this brand or model (max 10 words)
+- fuel: Regular, Premium, Diesel, Hybrid, Plug-in hybrid, or Electric (most common for this model)
+Never read, return or describe licence plates or people.`;
+
+async function nameBatch(batch) {
+  inflight++; lastSend = performance.now();
+  batch.forEach((t) => (t.state = "pending"));
+  try {
+    if (!modelName) await loadModels();
+    const parts = [{ text: prompt(batch.length) }, ...batch.map((t) => ({ inline_data: { mime_type: "image/jpeg", data: t.best.url.split(",")[1] } }))];
+    const j = await gem(`/models/${modelName}:generateContent`, { contents: [{ role: "user", parts }],
+      generationConfig: { temperature: 0.2, responseMimeType: "application/json", responseSchema: SCHEMA } });
+    const text = (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+    const out = JSON.parse(text);
+    batch.forEach((t, i) => applyName(t, out.find((o) => o.index === i) || out[i]));
+    setHint("");
+  } catch (e) {
+    batch.forEach((t) => { t.tries++; t.state = t.tries >= 2 ? "fail" : "new"; t.samples = 0; });
+    if (e.status === 429) { backoffUntil = performance.now() + 20000; setHint("Free limit reached. Pausing naming for 20 seconds.", true); }
+    else if (e.status === 400 || e.status === 401 || e.status === 403) setHint("Key problem: " + (e.detail || e.message) + ". Open Set to fix it.", true);
+    else if (e.status === 404) { modelName = ""; setHint("Model not found, picking another.", true); }
+    else setHint("Naming failed (" + e.message + "). Will retry.", true);
+  } finally { inflight--; }
+}
+
+function applyName(t, o) {
+  if (!o || !o.make || o.confidence < 0.25) { t.state = t.tries++ >= 1 ? "fail" : "new"; t.samples = 0; t.best = null; return; }
+  const ymin = Math.min(o.year_min, o.year_max), ymax = Math.max(o.year_min, o.year_max);
+  const k = `${o.make}|${o.model}|${ymin}-${ymax}`.toLowerCase();
+  let lo = Math.min(o.value_low, o.value_high), hi = Math.max(o.value_low, o.value_high);
+  if (values[k]) [lo, hi] = values[k]; else { values[k] = [lo, hi]; store.set("cs_values", values); }
+  const car = { make: o.make, model: o.model, ymin, ymax, body: o.body || t.cls, conf: o.confidence, low: lo, high: hi,
+    nickname: o.nickname || "", fuel: o.fuel || "", seenW: t.best.w, thumb: t.best.url, t: Date.now() };
+  car.color = tierColor((lo + hi) / 2);
+  const better = !t.car || car.conf >= t.car.conf;
+  if (better) t.car = car;
+  t.state = "done";
+  if (better) logCar(car);
+}
+
+function pump() {
+  const now = performance.now();
+  if (!hasKey() || inflight > 0 || now < backoffUntil || now - lastSend < 60000 / cfg.rpm) return;
+  const ready = tracks.filter((t) => t.state === "ready" && t.best).sort((a, b) => b.w - a.w).slice(0, BATCH);
+  if (ready.length) nameBatch(ready);
+}
+
+// ---------------------------------------------------------------- garage
+function logCar(car) {
+  const dup = garage.find((g) => g.make === car.make && g.model === car.model && car.t - g.t < 45000);
+  if (dup) { if (car.conf > dup.conf) Object.assign(dup, car, { t: dup.t }); }
+  else {
+    garage.unshift({ ...car });
+    if (cfg.voice && "speechSynthesis" in window && !speechSynthesis.speaking) {
+      const mid = (car.low + car.high) / 2;
+      speechSynthesis.speak(new SpeechSynthesisUtterance(`${car.make} ${car.model}, about ${Math.round(mid / 1000)} thousand`));
+    }
+  }
+  garage = garage.slice(0, 80);
+  store.set("cs_garage", garage);
+  renderGarage();
+}
+function renderGarage() {
+  $("gCount").textContent = garage.length; $("sCount").textContent = garage.length;
+  const top = garage.reduce((m, g) => (!m || g.high > m.high ? g : m), null);
+  $("sTop").textContent = top ? money(top.high) : "-";
+  $("sBrands").textContent = new Set(garage.map((g) => g.make)).size;
+  $("list").innerHTML = garage.length ? garage.map((g, i) => `<button class="car" data-i="${i}" style="--c:${g.color}">
+      <img src="${g.thumb}" alt=""><div><div class="n">${esc(title(g))}</div><div class="m">${esc([years(g), g.fuel].filter(Boolean).join(" \u00b7 "))}</div>
+      ${g.nickname ? `<div class="m">${esc(g.nickname)}</div>` : ""}</div><div class="v">${range(g)}</div></button>`).join("")
+    : `<div class="empty">No cars yet. Named cars land here with a photo, price range and one thing to remember.</div>`;
+}
+function showDetail(g) {
+  $("dTitle").textContent = g.make + " " + g.model;
+  $("dBody").innerHTML = `<img src="${g.thumb}" alt=""><div class="price" style="color:${g.color}">${range(g)}</div>
+    <div class="small">Rough used estimate, average miles and condition. Trim, mileage and history can move this a lot.</div>
+    <dl><dt>Years</dt><dd>${esc(years(g))} generation</dd><dt>Body</dt><dd>${esc(g.body)}</dd><dt>Fuel</dt><dd>${esc(g.fuel || "-")}</dd>
+    <dt>Remember</dt><dd>${esc(g.nickname || "-")}</dd><dt>Sure?</dt><dd>${Math.round(g.conf * 100)}% on make and model</dd></dl>`;
+  openSheet("detail");
+}
+
+// ---------------------------------------------------------------- overlay
+let geo = { s: 1, ox: 0, oy: 0, cw: 0, ch: 0 }, hits = [];
+function fit() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), cw = hud.clientWidth, ch = hud.clientHeight;
+  if (hud.width !== Math.round(cw * dpr) || hud.height !== Math.round(ch * dpr)) { hud.width = Math.round(cw * dpr); hud.height = Math.round(ch * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const vw = video.videoWidth || 1, vh = video.videoHeight || 1, s = Math.max(cw / vw, ch / vh);
+  geo = { s, ox: (cw - vw * s) / 2, oy: (ch - vh * s) / 2, cw, ch };
+}
+function draw(now) {
+  fit();
+  const { s, ox, oy, cw, ch } = geo;
+  ctx.clearRect(0, 0, cw, ch);
+  hits = [];
+  const placed = [];
+  const list = tracks.filter((t) => t.hits >= 3).sort((a, b) => b.w - a.w);
+  for (const t of list) {
+    const p = predict(t, Math.min(now, t.seen + 250));
+    const x = p.x * s + ox, y = p.y * s + oy, w = p.w * s, h = p.h * s;
+    const car = t.car, color = car ? car.color : "rgba(255,255,255,.85)";
+    const fade = 1 - Math.max(0, (now - t.seen - 300) / (LOST_MS - 300));
+    t.alpha += ((car ? 1 : 0.8) * fade - t.alpha) * 0.25;
+    ctx.globalAlpha = Math.max(0, Math.min(1, t.alpha));
+    if (cfg.boxes) { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.strokeRect(x - w / 2, y - h / 2, w, h); }
+
+    // label content
+    const l1 = car ? title(car) : t.state === "pending" ? "NAMING\u2026" : t.state === "fail" ? "UNSURE" : hasKey() ? "SCANNING" : t.cls.toUpperCase();
+    const l2 = car ? range(car) : "";
+    const l3 = car && cfg.facts && car.nickname && w > 150 ? car.nickname : "";
+    ctx.font = car ? "700 14px system-ui, sans-serif" : "700 11px ui-monospace, monospace";
+    const w1 = ctx.measureText(l1).width;
+    ctx.font = "800 19px ui-monospace, monospace"; const w2 = l2 ? ctx.measureText(l2).width + 64 : 0;
+    ctx.font = "500 11px system-ui, sans-serif"; const w3 = l3 ? ctx.measureText(l3).width : 0;
+    const bw = Math.max(w1, w2, w3) + 20, bh = car ? (l3 ? 68 : 52) : 24;
+
+    // place the card above the car, below if there is no room, and nudge off other cards
+    const ax = x, ay = y - h * 0.18;
+    let tx = Math.max(6, Math.min(cw - bw - 6, x - bw / 2)), ty = y - h / 2 - bh - 26;
+    if (ty < 64) ty = y + h / 2 + 26;
+    for (let k = 0; k < 6; k++) {
+      const hit = placed.find((r) => tx < r.x + r.w + 6 && tx + bw + 6 > r.x && ty < r.y + r.h + 6 && ty + bh + 6 > r.y);
+      if (!hit) break;
+      ty = ty < y ? hit.y - bh - 8 : hit.y + hit.h + 8;
+    }
+    ty = Math.max(62, Math.min(ch - bh - 50, ty));
+    if (t.lx == null) { t.lx = tx; t.ly = ty; } else { t.lx += (tx - t.lx) * 0.3; t.ly += (ty - t.ly) * 0.3; }
+    const bx = t.lx, by = t.ly;
+    placed.push({ x: bx, y: by, w: bw, h: bh });
+
+    // leader line and anchor dot
+    const ex = Math.max(bx + 10, Math.min(bx + bw - 10, ax)), ey = by < ay ? by + bh : by;
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex, (ey + ay) / 2); ctx.lineTo(ax, ay); ctx.stroke();
+    ctx.fillStyle = "#0b0d10"; ctx.beginPath(); ctx.arc(ax, ay, 6, 0, 7); ctx.fill();
+    ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = color; ctx.beginPath(); ctx.arc(ax, ay, 2.2, 0, 7); ctx.fill();
+
+    // card
+    ctx.fillStyle = "rgba(11,13,16,.88)"; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = color; ctx.fillRect(bx, by, 3, bh);
+    ctx.textBaseline = "alphabetic";
+    if (car) {
+      ctx.fillStyle = "#f2f4f6"; ctx.font = "700 14px system-ui, sans-serif"; ctx.fillText(l1, bx + 11, by + 19);
+      ctx.fillStyle = color; ctx.font = "800 19px ui-monospace, monospace"; ctx.fillText(l2, bx + 11, by + 42);
+      const pw = ctx.measureText(l2).width;
+      ctx.fillStyle = "rgba(242,244,246,.6)"; ctx.font = "700 9px ui-monospace, monospace"; ctx.fillText("USED EST.", bx + 17 + pw, by + 41);
+      if (l3) { ctx.fillStyle = "rgba(242,244,246,.78)"; ctx.font = "500 11px system-ui, sans-serif"; ctx.fillText(l3, bx + 11, by + 59); }
+      hits.push({ x: bx, y: by, w: bw, h: bh, car });
+    } else {
+      ctx.fillStyle = "#f2f4f6"; ctx.font = "700 11px ui-monospace, monospace"; ctx.fillText(l1, bx + 11, by + 16);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+hud.addEventListener("click", (e) => {
+  const r = hud.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const h = hits.find((b) => x >= b.x - 8 && x <= b.x + b.w + 8 && y >= b.y - 8 && y <= b.y + b.h + 8);
+  if (h) showDetail(h.car);
+});
+
+// ---------------------------------------------------------------- main loop
+let detector = null, running = false, lastVT = -1, lastDet = 0, fps = 0, delegate = "";
+async function loadDetector() {
+  const { ObjectDetector, FilesetResolver } = await import(MP_BASE + "/vision_bundle.mjs");
+  const files = await FilesetResolver.forVisionTasks(MP_BASE + "/wasm");
+  let buf = null, lastErr;
+  for (const u of MODEL_URLS) { try { const r = await fetch(u); if (!r.ok) throw new Error(r.status); buf = new Uint8Array(await r.arrayBuffer()); break; } catch (e) { lastErr = e; } }
+  if (!buf) throw new Error("Could not download the car detector (" + lastErr + "). Check your connection.");
+  const make = (d) => ObjectDetector.createFromOptions(files, { baseOptions: { modelAssetBuffer: buf, delegate: d }, runningMode: "VIDEO",
+    scoreThreshold: 0.3, maxResults: 10, categoryAllowlist: VEHICLES });
+  // GPU is faster on some phones but can stall on others, so it is opt-in and switches itself off after one bad start.
+  if (cfg.gpu && !store.get("cs_gpu_bad", false)) {
+    store.set("cs_gpu_bad", true);
+    try {
+      detector = await Promise.race([make("GPU"), new Promise((_, no) => setTimeout(() => no(new Error("GPU start timed out")), 8000))]);
+      delegate = "GPU"; store.set("cs_gpu_bad", false);
+    } catch (e) { console.warn(e); }
+  }
+  if (!detector) { detector = await make("CPU"); delegate = "CPU"; }
+}
+function frame() {
+  if (!running) return;
+  const now = performance.now();
+  if (detector && video.readyState >= 2 && video.currentTime !== lastVT && now - lastDet > 40) {
+    lastVT = video.currentTime;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    let res;
+    try { res = detector.detectForVideo(video, now); } catch (e) { console.warn(e); }
+    if (res) {
+      const dets = res.detections.map((d) => { const b = d.boundingBox, c = d.categories[0];
+        return { x: b.originX + b.width / 2, y: b.originY + b.height / 2, w: b.width, h: b.height, cls: c.categoryName, score: c.score }; })
+        .filter((d) => d.w > 24 && d.w < vw * 0.95);
+      updateTracks(dets, now);
+      sampleTracks(now, vw, vh);
+      fps += ((1000 / Math.max(1, now - lastDet)) - fps) * 0.1; lastDet = now;
+    }
+  }
+  pump();
+  draw(now);
+  requestAnimationFrame(frame);
+}
+setInterval(() => {
+  if (!running) return;
+  const n = tracks.filter((t) => t.hits >= 3).length;
+  $("status").innerHTML = `<b>${n}</b> car${n === 1 ? "" : "s"} \u00b7 ${Math.round(fps)} fps` + (hasKey() ? "" : " \u00b7 no key");
+  $("status").classList.toggle("warn", !hasKey());
+}, 500);
+
+let hintTimer;
+function setHint(msg, sticky) {
+  clearTimeout(hintTimer);
+  $("hint").textContent = msg; $("hint").hidden = !msg; $("hint").classList.toggle("warn", !!sticky);
+  if (msg && sticky) hintTimer = setTimeout(() => setHint(""), 9000);
+}
+
+async function begin(source) {
+  $("err").textContent = "";
+  $("btnStart").disabled = true; $("btnStart").textContent = "Loading\u2026";
+  try {
+    if (source instanceof File) { video.srcObject = null; video.src = URL.createObjectURL(source); video.loop = true; }
+    else {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("This page needs to be opened over https in Chrome to use the camera.");
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+      video.srcObject = stream;
+    }
+    await video.play();
+    if (!detector) await loadDetector();
+    try { await navigator.wakeLock?.request("screen"); } catch {}
+    $("start").hidden = true; $("top").hidden = false; $("bottom").hidden = false;
+    running = true; requestAnimationFrame(frame);
+    if (!hasKey()) setHint("Tracking is live. Add your free key in Set to name cars and show values.");
+    else loadModels().catch((e) => setHint("Key problem: " + (e.detail || e.message), true));
+  } catch (e) {
+    $("err").textContent = e.name === "NotAllowedError" ? "Camera permission was blocked. Allow the camera for this site and try again." : String(e.message || e);
+  } finally { $("btnStart").disabled = false; $("btnStart").textContent = "Start camera"; }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && running) navigator.wakeLock?.request("screen").catch(() => {}); });
+
+// ---------------------------------------------------------------- ui wiring
+function openSheet(id) { document.querySelectorAll(".sheet").forEach((s) => s.classList.toggle("open", s.id === id)); $("scrim").classList.add("open"); }
+function closeSheets() { document.querySelectorAll(".sheet").forEach((s) => s.classList.remove("open")); $("scrim").classList.remove("open"); }
+$("scrim").onclick = closeSheets;
+document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = closeSheets));
+$("btnStart").onclick = () => begin();
+$("btnFile").onclick = () => $("file").click();
+$("file").onchange = (e) => e.target.files[0] && begin(e.target.files[0]);
+$("btnSetup").onclick = $("btnSettings").onclick = () => openSheet("settings");
+$("btnGarage").onclick = () => openSheet("garage");
+$("list").onclick = (e) => { const b = e.target.closest(".car"); if (b) showDetail(garage[+b.dataset.i]); };
+
+function keyState() {
+  $("keyState").innerHTML = hasKey() ? `<span class="ok">Free key saved.</span> Cars will be named and priced.` : `<span class="bad">No key yet.</span> Tracking works now; add a free key to name and price cars.`;
+}
+$("key").value = cfg.key; $("rpm").value = cfg.rpm; $("rpmVal").textContent = cfg.rpm;
+$("voice").checked = cfg.voice; $("facts").checked = cfg.facts; $("boxes").checked = cfg.boxes; $("gpu").checked = cfg.gpu;
+$("key").oninput = (e) => { cfg.key = e.target.value; modelName = ""; saveCfg(); keyState(); };
+$("rpm").oninput = (e) => { cfg.rpm = +e.target.value; $("rpmVal").textContent = cfg.rpm; saveCfg(); };
+$("model").onchange = (e) => { cfg.model = e.target.value; modelName = e.target.value || modelList[0] || ""; saveCfg(); };
+for (const k of ["voice", "facts", "boxes", "gpu"]) $(k).onchange = (e) => { cfg[k] = e.target.checked; if (k === "gpu") store.set("cs_gpu_bad", false); saveCfg(); };
+$("btnTest").onclick = async () => {
+  const el = $("keyTest"); el.textContent = "Testing\u2026"; el.className = "small";
+  try { const m = await loadModels(); el.textContent = "Key works. Using " + m; el.className = "small ok"; setHint(""); }
+  catch (e) { el.textContent = "Did not work: " + (e.detail || e.message); el.className = "small bad"; }
+};
+let armed = false;
+$("btnClear").onclick = (e) => {
+  if (!armed) { armed = true; e.target.textContent = "Tap again to clear"; setTimeout(() => { armed = false; e.target.textContent = "Clear garage"; }, 3000); return; }
+  garage = []; store.set("cs_garage", garage); renderGarage(); armed = false; e.target.textContent = "Clear garage";
+};
+keyState(); renderGarage();
+window.__cs = { get tracks() { return tracks; }, get garage() { return garage; }, get delegate() { return delegate; }, get fps() { return fps; } };
+</script>
+</body>
+</html>
